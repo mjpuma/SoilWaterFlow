@@ -54,15 +54,17 @@
               
 
 !  Calculate the static stress based on transpiration     
+!  MASBAL integrates actual uptake over dt. Match potential depth.
+         tpot = tpot * dt
          transdiff = tpot-transum
-         if (transdiff.lt.0.d0) then
+         if (tpot.le.0.d0.or.transdiff.le.0.d0) then
             static = 0
          else   
-            static = ((tpot-transum)/tpot)**stressq
+            static = (transdiff/tpot)**stressq
          endif       
   
 !  Calculate duration of stress excursions between 0 and 0.2    
-         if (static.lt.0.2) then
+         if (static.lt.0.2d0) then
          
             if (ilowcros.eq.0) then  
                sumlow = static * dt
@@ -93,7 +95,7 @@
   
 !  Calculate duration of stress excursions between 0.2 and 0.5
              
-         if ((static.gt.0.2).and.(static.lt.0.5)) then
+         if ((static.ge.0.2d0).and.(static.lt.0.5d0)) then
          
             if (imidcros.eq.0) then  
                summid = static * dt
@@ -124,7 +126,7 @@
   
 !  Calculate duration of stress excursions between 0.5 and 0.8
              
-         if ((static.gt.0.5).and.(static.lt.0.8)) then
+         if ((static.ge.0.5d0).and.(static.le.0.8d0)) then
          
             if (ihicros.eq.0) then  
                sumhi = static * dt
@@ -154,7 +156,7 @@
          endif         
   
 !  Calculate duration of stress excursions greater than 0.8             
-         if (static.gt.0.8) then
+         if (static.gt.0.8d0) then
          
             if (ivhicros.eq.0) then  
                sumvhi = static * dt
