@@ -1,7 +1,20 @@
 import json
 from dataclasses import replace
 import numpy as np
-from soilwaterflow.model import Soil, Variety, simulate
+# Use an isolated copy to record daily uptake without changing the installed solver.
+import tempfile, sys, shutil, importlib.util
+from pathlib import Path
+temp = tempfile.TemporaryDirectory()
+dest = Path(temp.name)/'dailyflow'
+shutil.copytree(Path(importlib.util.find_spec('soilwaterflow').origin).parent, dest, ignore=shutil.ignore_patterns('__pycache__'))
+kernel = dest/'_kernel.py'
+source = kernel.read_text()
+for old,new in [('uptake_prof = np.zeros((nv, nb))','uptake_prof = np.zeros((cover.shape[0], nv, nb))'), ('uptake_prof[v, j] +=','uptake_prof[n_drec, v, j] +=')]:
+    assert source.count(old)==1
+    source=source.replace(old,new)
+kernel.write_text(source)
+sys.path.insert(0,temp.name)
+from dailyflow.model import Soil, Variety, simulate
 N_DAYS = 120          # one rainy season
 N_SEASONS = 40
 DRY_SPELL = (40, 75)  # days with much less rain (around flowering)
@@ -53,9 +66,17 @@ def main():
         runs=[]
         for vs,cov in stands.values():
             r=simulate(soil,vs,rain[i],cover=cov,save_profiles=True,**kw)
-            print(i,r.rain.sum(),r.water_balance_error(),r.profiles['sat'].shape,r.z[:2],flush=True)
-            assert abs(r.water_balance_error())<0.1
-            runs.append(dict(t=r.transpiration.sum(1).round(4).tolist(),p=r.transpiration_pot.sum(1).round(4).tolist(),d=r.drainage.round(4).tolist(),s=np.rint(r.profiles['sat'].reshape(120,20,5).mean(2)*1000).astype(int).tolist()))
-        out.append(dict(rain=rain[i].round(4).tolist(),runs=runs))
-    open('runs.json','w').write(json.dumps(out,separators=(',',':')))
+            u=r.uptake_by_depth.reshape(120,len(vs),20,5).sum(3)
+            np.testing.assert_allclose(u.sum(2),r.transpiration,atol=1e-9)
+            err=rain[i]-r.runoff-r.evaporation-r.transpiration.sum(1)-r.drainage-np.diff(np.r_[r.storage0,r.storage])
+            assert max(abs(err.cumsum()))<.001
+            print(i,len(vs),max(abs(err.cumsum())),flush=True)
+            def vals(x):return x.round(8).tolist()
+            runs.append(dict(t=vals(r.transpiration.sum(1)),p=vals(r.transpiration_pot.sum(1)),d=vals(r.drainage),
+                l=vals(r.leakage),e=vals(r.evaporation),o=vals(r.runoff),ds=vals(r.storage-r.storage0),
+                z=int(max(v.root_depth for v in vs)/100),names=[v.name.split()[0] for v in vs],
+                stress=vals(r.stress.clip(0,1).T),u=np.rint(u.transpose(1,0,2)[:,:,:13]*1000000).astype(int).tolist(),
+                s=np.rint(r.profiles['sat'].reshape(120,20,5).mean(2)*1000).astype(int).tolist()))
+        out.append(dict(rain=vals(rain[i]),runs=runs))
+    Path('runs.json').write_text(json.dumps(out,separators=(',',':')))
 main()
